@@ -17,7 +17,13 @@ WITH coaching_hours AS (
         SUM(CASE WHEN u.Source = 'Historical'
             THEN u.CallHours ELSE 0 END)                        AS HistoricalHours
     FROM ba_reporting.vwBACoachingCallLogUnified u
-    JOIN dbo.DimBusinessAcademyCoaching d
+    JOIN (
+        SELECT DISTINCT
+            Customer,
+            CoachingTypeName,
+            BusinessAcademyCoachName
+        FROM dbo.DimBusinessAcademyCoaching
+    ) d
         ON  u.CustomerCode COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
           = d.Customer     COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
         AND CASE u.CoachName
