@@ -10,21 +10,30 @@ CREATE OR ALTER VIEW ba_reporting.vwIncentiveEligibleHours AS
       - Allotment = 10 hours per active coaching term (non-Cancelled, non-Discontinued).
       - Eligible hours on a given day = MIN(DayHours, remaining allotment headroom).
       - Headroom = Allotment - cumulative hours logged on all prior days.
+      - 'Ellisa Derosa' in the call log is normalized to 'Lisa Derosa' to match
+        the canonical name in DimBusinessAcademyCoaching (same fix as vwBACoachingClientSummary).
 */
 
 WITH CallAgg AS (
-    -- Aggregate to one row per coach + customer + date
-    -- Coaching Intro Calls do not count toward incentive eligibility
+    -- Aggregate to one row per coach + customer + date.
+    -- Coaching Intro Calls do not count toward incentive eligibility.
+    -- 'Ellisa Derosa' is normalized to 'Lisa Derosa' to match the dimension.
     SELECT
         CustomerCode,
-        CoachName,
+        CASE CoachName
+            WHEN 'Ellisa Derosa' THEN 'Lisa Derosa'
+            ELSE CoachName
+        END             AS CoachName,
         CallDate,
         SUM(CallHours)  AS DayHours
     FROM ba_reporting.vwBACoachingCallLogUnified
     WHERE CallType <> 'Coaching Intro Call'
     GROUP BY
         CustomerCode,
-        CoachName,
+        CASE CoachName
+            WHEN 'Ellisa Derosa' THEN 'Lisa Derosa'
+            ELSE CoachName
+        END,
         CallDate
 ),
 
