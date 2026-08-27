@@ -31,6 +31,7 @@ WITH coaching_hours AS (
                 ELSE u.CoachName
             END            COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
           = d.BusinessAcademyCoachName COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
+    WHERE u.CallType <> 'Coaching Intro Call'
     GROUP BY
         u.CustomerCode,
         d.CoachingTypeName,
@@ -170,9 +171,9 @@ SELECT
     a.CoachingTypeName,
     a.CoachingStatus,
     a.CoachingStatusName,
-    a.CoachingKickoffDate,
+    a.CoachingKickoffDate                                       AS IntroCallDate,
     a.CoachingEndDate,
-    a.CoachingIntroDate,
+    a.CoachingIntroDate                                         AS IntroEmailDate,
     a.ContractStartDate,
     a.CoachingIntakeStatusName,
     a.DealSourceName,
@@ -214,40 +215,40 @@ SELECT
     a.DataSource,
     a.HasDuplicateLines,
 
-    -- Term tracking
-    DATEADD(MONTH, 6, a.CoachingKickoffDate)                    AS TermEndDate,
+    -- Term tracking (anchored to CoachingIntroDate = Intro Email date)
+    DATEADD(MONTH, 6, a.CoachingIntroDate)                      AS TermEndDate,
     DATEADD(DAY, 30,
-        DATEADD(MONTH, 6, a.CoachingKickoffDate))               AS GracePeriodEndDate,
+        DATEADD(MONTH, 6, a.CoachingIntroDate))                 AS GracePeriodEndDate,
 
     CASE
-        WHEN GETDATE() > DATEADD(MONTH, 6, a.CoachingKickoffDate)
+        WHEN GETDATE() > DATEADD(MONTH, 6, a.CoachingIntroDate)
              AND GETDATE() <= DATEADD(DAY, 30,
-                DATEADD(MONTH, 6, a.CoachingKickoffDate))
+                DATEADD(MONTH, 6, a.CoachingIntroDate))
         THEN 'TRUE' ELSE 'FALSE'
     END                                                         AS IsInGracePeriod,
 
     CASE
         WHEN GETDATE() > DATEADD(DAY, 30,
-            DATEADD(MONTH, 6, a.CoachingKickoffDate))
+            DATEADD(MONTH, 6, a.CoachingIntroDate))
         THEN 'TRUE' ELSE 'FALSE'
     END                                                         AS IsTermExpired,
 
     -- Pace tracking (ExpectedHoursAtThisPoint capped at 10)
     CASE
-        WHEN a.CoachingKickoffDate IS NOT NULL
+        WHEN a.CoachingIntroDate IS NOT NULL
         THEN LEAST(10.0, ROUND(
             10.0 * (
-                DATEDIFF(DAY, a.CoachingKickoffDate, GETDATE())
+                DATEDIFF(DAY, a.CoachingIntroDate, GETDATE())
                 / 182.5
             ), 2))
         ELSE NULL
     END                                                         AS ExpectedHoursAtThisPoint,
 
     CASE
-        WHEN a.CoachingKickoffDate IS NOT NULL
+        WHEN a.CoachingIntroDate IS NOT NULL
              AND a.AllocatedHoursUsed >= LEAST(10.0, ROUND(
                 10.0 * (
-                    DATEDIFF(DAY, a.CoachingKickoffDate, GETDATE())
+                    DATEDIFF(DAY, a.CoachingIntroDate, GETDATE())
                     / 182.5), 2))
         THEN 'TRUE'
         ELSE 'FALSE'
@@ -259,16 +260,16 @@ SELECT
         WHEN a.CoachingStatusName = 'Delivered'
             OR 10.0 - a.AllocatedHoursUsed = 0
             THEN 'Complete'
-        WHEN a.CoachingKickoffDate IS NULL
+        WHEN a.CoachingIntroDate IS NULL
             THEN 'Missing Data'
         WHEN 10.0 - a.AllocatedHoursUsed < 0
             THEN 'Over Hours'
-        WHEN DATEDIFF(MONTH, a.CoachingKickoffDate, GETDATE()) < 5
+        WHEN DATEDIFF(MONTH, a.CoachingIntroDate, GETDATE()) < 5
             THEN 'Within Term'
-        WHEN DATEDIFF(MONTH, a.CoachingKickoffDate, GETDATE()) = 5
+        WHEN DATEDIFF(MONTH, a.CoachingIntroDate, GETDATE()) = 5
              AND 10.0 - a.AllocatedHoursUsed > 0
             THEN 'Approaching Term End'
-        WHEN DATEDIFF(MONTH, a.CoachingKickoffDate, GETDATE()) >= 6
+        WHEN DATEDIFF(MONTH, a.CoachingIntroDate, GETDATE()) >= 6
              AND 10.0 - a.AllocatedHoursUsed > 0
             THEN 'Term Overdue'
         ELSE 'Complete'
