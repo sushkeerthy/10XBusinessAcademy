@@ -27,7 +27,7 @@ WITH CallAgg AS (
         CallDate,
         SUM(CallHours)  AS DayHours
     FROM ba_reporting.vwBACoachingCallLogUnified
-    WHERE CallType <> 'Coaching Intro Call'
+    WHERE CallType NOT IN ('Coaching Intro Call', 'Coach Intro Call')
     GROUP BY
         CustomerCode,
         CASE CoachName

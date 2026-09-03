@@ -31,7 +31,7 @@ WITH coaching_hours AS (
                 ELSE u.CoachName
             END            COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
           = d.BusinessAcademyCoachName COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
-    WHERE u.CallType <> 'Coaching Intro Call'
+    WHERE u.CallType NOT IN ('Coaching Intro Call', 'Coach Intro Call')
     GROUP BY
         u.CustomerCode,
         d.CoachingTypeName,
