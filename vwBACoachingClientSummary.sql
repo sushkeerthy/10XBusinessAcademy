@@ -135,6 +135,22 @@ hours_allocation AS (
           = h.CoachName        COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
 ),
 
+pace_diff AS (
+    SELECT
+        *,
+        CASE
+            WHEN CoachingStatusName IN ('Cancelled', 'Discontinued', 'Delivered') THEN NULL
+            WHEN AllocatedHoursUsed > 10.0 THEN NULL
+            WHEN CoachingIntroDate IS NOT NULL
+            THEN AllocatedHoursUsed
+                 - LEAST(10.0, ROUND(
+                     10.0 * (DATEDIFF(DAY, CoachingIntroDate, GETDATE()) / 182.5),
+                   2))
+            ELSE NULL
+        END                                                     AS HoursDiff
+    FROM hours_allocation
+),
+
 renewal_counts AS (
     SELECT
         Customer,
@@ -275,6 +291,62 @@ SELECT
         ELSE 'Complete'
     END                                                         AS LifecycleStatus,
 
+    -- Term clock (time only): months left in the 6-month term, anchored to Intro Email date.
+    -- NULL for Cancelled/Discontinued/Delivered lines and lines with no Intro Email date.
+    CASE
+        WHEN a.CoachingStatusName IN ('Cancelled', 'Discontinued', 'Delivered')
+             OR a.CoachingIntroDate IS NULL
+            THEN NULL
+        ELSE GREATEST(0, 6 - DATEDIFF(MONTH, a.CoachingIntroDate, GETDATE()))
+    END                                                         AS MonthsLeftInTerm,
+
+    CASE
+        WHEN a.CoachingStatusName IN ('Cancelled', 'Discontinued', 'Delivered')
+             OR a.CoachingIntroDate IS NULL
+            THEN NULL
+        WHEN DATEDIFF(MONTH, a.CoachingIntroDate, GETDATE()) < 5  THEN '2+ months left'
+        WHEN DATEDIFF(MONTH, a.CoachingIntroDate, GETDATE()) = 5  THEN '1 month left'
+        ELSE                                                           'Term ended'
+    END                                                         AS TermClockStatus,
+
+    -- Hours usage (hours only): how much of the 10-hour allotment is used. NULL for Cancelled/Discontinued.
+    CASE
+        WHEN a.CoachingStatusName IN ('Cancelled', 'Discontinued')
+            THEN NULL
+        WHEN a.CoachingStatusName = 'Delivered'
+             OR 10.0 - a.AllocatedHoursUsed = 0
+            THEN 'Hours used up'
+        WHEN 10.0 - a.AllocatedHoursUsed < 0
+            THEN 'Over 10 hours'
+        ELSE 'Hours remaining'
+    END                                                         AS HoursUsageStatus,
+
+    -- Enrollment state (replaces the "Inactive" label)
+    CASE
+        WHEN a.CoachingStatusName IN ('Cancelled', 'Discontinued')
+            THEN 'Cancelled / Discontinued'
+        ELSE 'In program'
+    END                                                         AS EnrollmentState,
+
+    -- Hours pace status (drives CF color and slicer)
+    CASE
+        WHEN a.HoursDiff IS NULL THEN NULL
+        WHEN a.HoursDiff > 1    THEN 1
+        WHEN a.HoursDiff > 0    THEN 2
+        WHEN a.HoursDiff >= -1  THEN 3
+        WHEN a.HoursDiff >= -2  THEN 4
+        ELSE                         5
+    END                                                         AS HoursStatusSort,
+
+    CASE
+        WHEN a.HoursDiff IS NULL THEN NULL
+        WHEN a.HoursDiff > 1    THEN 'Ahead'
+        WHEN a.HoursDiff > 0    THEN 'Slightly Ahead'
+        WHEN a.HoursDiff >= -1  THEN 'On Pace'
+        WHEN a.HoursDiff >= -2  THEN 'Behind'
+        ELSE                         'Well Behind'
+    END                                                         AS HoursStatusLabel,
+
     -- Renewal + upsell
     COALESCE(rc.RenewalCount, 0)                                AS RenewalCount,
     COALESCE(u.IsUpsell, 'FALSE')                               AS IsUpsell,
@@ -289,7 +361,7 @@ SELECT
     dc.BusinessAcademySeats                                     AS OnlineSeats,
     dc.BusinessAcademyCompedSeats                               AS OnlineCompedSeats
 
-FROM hours_allocation a
+FROM pace_diff a
 
 LEFT JOIN renewal_counts rc
     ON a.Customer = rc.Customer
@@ -306,3 +378,4 @@ LEFT JOIN upsell_flags u
 LEFT JOIN dbo.DimCustomer dc
     ON a.Customer = dc.CustomerCode
        COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8
+
