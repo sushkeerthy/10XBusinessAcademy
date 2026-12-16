@@ -8,7 +8,9 @@
 --
 -- Term-clock rules (new columns only):
 --   TermEndDate (existing) = DATEADD(MONTH, 6, CoachingIntroDate). The term runs THROUGH that
---   date (inclusive), matching IsInGracePeriod which uses GETDATE() > TermEndDate.
+--   date (inclusive). NOTE: the legacy IsInGracePeriod compares a timestamp (GETDATE()) with TermEndDate at
+--   midnight, so on the end date itself it reads TRUE while this date-based clock still reads '1 month left'.
+--   Legacy outputs are intentionally left unchanged.
 --   As-of date = CAST(GETDATE() AS date). Remaining time is rounded UP to whole months
 --   (a partial month counts as a month), so MonthsLeftInTerm is "months left, partial rounds up".
 --   - as-of > term end            -> MonthsLeftInTerm 0, 'Term ended'

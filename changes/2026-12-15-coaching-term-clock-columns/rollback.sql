@@ -1,12 +1,11 @@
--- rollback.sql  (restores the LIVE definition captured 2026-12-15 and removes the 4 columns)
--- Order matters: restore the view first, then drop the table columns.
--- PREREQUISITES / RISKS:
---   * If the refresh job already ran after forward.sql, the table holds data in the 4 new columns;
---     DROP COLUMN permanently discards it (it is derived data and is rebuilt by any later refresh).
---   * Confirm the Fabric Warehouse in use supports ALTER TABLE ... DROP COLUMN; if not, the
---     fallback is to recreate the table from the restored view with the same refresh job.
---   * If the semantic model has already been refreshed with the new columns, remove/hide them in
---     the model before dropping, or the next refresh reports missing columns.
+-- rollback.sql  (restores the LIVE logic-view definition captured 2026-12-15, then removes the 4 columns)
+-- ORDER (see README): 1) notebook back to the explicit 52-column list (step 1 form),
+--                     2) this script: restore view, GO, drop columns.
+--   The ORIGINAL positional notebook may only be restored AFTER the columns are dropped.
+-- RISKS:
+--   * DROP COLUMN permanently discards the derived data in the 4 columns (rebuilt by any later refresh).
+--   * If the semantic model was already refreshed with the new columns, remove them from the model first.
+--   * Confirm DROP COLUMN support on the exact target at preflight.
 
 CREATE OR ALTER VIEW ba_reporting.vwBACoachingClientSummary_logic AS
 WITH coaching_hours AS (
@@ -350,7 +349,7 @@ LEFT JOIN upsell_flags u
 LEFT JOIN dbo.DimCustomer dc
     ON a.Customer = dc.CustomerCode
        COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8;
-
+GO
 
 ALTER TABLE ba_reporting.BACoachingClientSummary DROP COLUMN MonthsLeftInTerm;
 ALTER TABLE ba_reporting.BACoachingClientSummary DROP COLUMN TermClockStatus;

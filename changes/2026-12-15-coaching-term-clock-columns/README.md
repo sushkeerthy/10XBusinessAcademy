@@ -12,69 +12,74 @@ Add four columns so the report can show them separately. The existing `Lifecycle
 | `HoursUsageStatus` | `Hours remaining`, `Hours used up`, `Over 10 hours` |
 | `EnrollmentState` | `In program`, `Cancelled / Discontinued` |
 
-## Target and objects (to be confirmed by the coordinator at preflight)
-DWH warehouse, schema `ba_reporting`. Live serving path (verified read-only 2026-12-15):
+## Target and objects (coordinator confirms exact target at preflight)
+DWH warehouse, schema `ba_reporting`. Serving path as found in review (verified read-only 2026-12-15):
 
 - `ba_reporting.vwBACoachingClientSummary` = `SELECT * FROM ba_reporting.BACoachingClientSummary` (wrapper, **unchanged**)
 - `ba_reporting.BACoachingClientSummary` = materialized table read by the Direct Lake model (**4 columns added**)
 - `ba_reporting.vwBACoachingClientSummary_logic` = computation view (**replaced**: live definition + 4 appended columns)
+- **Loader (not owned by this PR):** Information Technology workspace, notebook `BA - Refresh Phase 1 Tables`, run by
+  pipeline `DWH - Load BA Phase 1 Tables` (activity `BA - Refresh Delta Tables`). Its `BACoachingClientSummary`
+  batch embeds the summary query and does `DELETE` + positional `INSERT INTO ba_reporting.BACoachingClientSummary SELECT ...`
+  (52 columns, no column list) inside a transaction with a half-row-count guard. Same-notebook batch
+  `IncentiveEligibleHours` reads the summary table by column name (unaffected). We identified a writer, not
+  proved it is the only writer.
 
-The canonical definition is `sql/views/ba_reporting.vwBACoachingClientSummary_logic.sql`. It was
-rebuilt from the live definition, not from the older root `vwBACoachingClientSummary.sql` (that
-file is back to its `main` content in this PR).
+Canonical definition: `sql/views/ba_reporting.vwBACoachingClientSummary_logic.sql` (built from the live
+definition, not the older root `vwBACoachingClientSummary.sql`, which is back to its `main` content).
 
-## Changes from the first revision (review of commit 915b126)
-1. Targets the live path (table + logic view, wrapper kept) instead of the wrapper alone.
-2. Keeps `COALESCE(a.CustomerContactName, dc.BusinessOwnerName)`; verify A3 checks no contact name is lost.
-3. Term clock now follows the six-month anniversary (`TermEndDate`), not `DATEDIFF(MONTH)` calendar boundaries.
-4. Pace labels preserved exactly as live: no Delivered / over-10-hour exclusion is added.
-5. This change folder.
+## Ownership
+The notebook/pipeline is an IT-workspace item; the PR author has read-only visibility and no write access.
+**Sai to confirm the notebook owner** and who applies the notebook edits. This PR supplies the proposed batch text
+only (`notebook/`); it does not change the notebook or pipeline, and nothing here authorizes that.
+
+## Execution order (loader and table schema stay compatible at every step)
+1. **Notebook step 1** (`notebook/step1_explicit_column_list.sql`): same batch, but the INSERT lists its 52 target
+   columns. Works with the table before and after the new columns exist. Run the job once; run `verify.sql`.
+2. **`forward.sql`**: add the 4 nullable columns, `GO`, replace the logic view (alone in its batch), `GO`.
+   Run `verify.sql` again (existing outputs unchanged; new columns are NULL in the table so far).
+3. **Notebook step 3** (`notebook/step3_load_new_columns.sql`): adds the term-clock CTEs and loads the 4 new columns
+   with an explicit 56-column list. Run the job; then `verify.sql` and `verify_post_refresh.sql`.
+4. Report owner refreshes the semantic model schema in Power BI online and exposes the 4 fields (no TMDL edits), then re-points the report.
+
+Why step 1 must come first: after step 2 the table has 56 columns, and the existing positional 52-column INSERT
+would fail on every scheduled run.
+
+## Rollback order
+1. Notebook back to the **step 1** form (explicit 52 columns) so the loader works with either schema.
+2. `rollback.sql`: restore the live logic view, `GO`, drop the 4 columns. (Remove the fields from the model first if it was already refreshed.)
+3. Only after the columns are dropped may the original positional notebook be restored.
+`DROP COLUMN` support and the exact syntax are confirmed against the real target at preflight.
 
 ## Term-clock rules
 - As-of date is `CAST(GETDATE() AS date)`; term end is `CAST(DATEADD(MONTH,6,IntroEmailDate) AS date)`.
-- The term runs **through** the end date (inclusive), consistent with `IsInGracePeriod` (`GETDATE() > TermEndDate`).
-- Remaining time is whole months **rounded up**: `1 month left` means one month or less (including the end date itself).
+- The term runs **through** the end date (inclusive). Remaining time is whole months rounded **up**; `1 month left` means one month or less, including the end date itself.
 - Future intro date: capped at 6 months, `2+ months left`.
 - NULL when Cancelled / Discontinued / Delivered, or no intro date. `EnrollmentState` is never NULL.
-- `HoursUsageStatus` is NULL only for Cancelled / Discontinued.
-- Ten deterministic boundary cases are in `verify.sql` (A7).
+  `HoursUsageStatus` is NULL only for Cancelled / Discontinued.
+- Existing `IsInGracePeriod` compares a timestamp with `TermEndDate` at midnight, so on the end date itself it can read TRUE
+  while this date-based clock still says `1 month left`. Legacy outputs are intentionally unchanged.
+- Legacy `LifecycleStatus` uses `DATEDIFF(MONTH)` calendar boundaries and can disagree with the new clock near month
+  boundaries; it is left as is. Ten deterministic boundary cases are in `verify.sql` (V6).
 
-Known, intended difference: legacy `LifecycleStatus` can disagree with the new clock near month
-boundaries (a read-only run on 2026-12-15 found 4 of 224 lines: 3 legacy "Term Overdue" are still
-inside the term, 1 legacy "Approaching Term End" has 2+ months left). Legacy is left as is.
+## Verification (what runs when)
+| File | When | Contents |
+| --- | --- | --- |
+| `verify.sql` | before forward, after forward, around rollback, and again after step 3 | Schema-independent: as-of gate (V0), grain and duplicate keys (V1), served table vs logic view on the 52 existing columns in both directions and key sets (V2), per-key contact-name fallback against the source rule (V3), precision-preserving totals and distributions (V4), synthetic boundary cases (V6). Must give the same passing results in every phase. |
+| `verify_post_refresh.sql` | once, after step 3 and a successful refresh | New columns exist, served table vs logic view on all 56 columns both directions, NULL rules, no early `Term ended`, mapping review (P1-P5). |
 
-## Dependency / execution order
-1. `ALTER TABLE` add the 4 nullable columns (forward.sql step 1).
-2. `CREATE OR ALTER VIEW ba_reporting.vwBACoachingClientSummary_logic` (step 2). New columns are last, matching the table order.
-3. Run the existing materialization/refresh job so the table is repopulated (not in this script).
-4. Refresh the semantic model schema (done by the report owner afterwards in Power BI online; no TMDL edits).
-
-## Open questions for Sai (blocking)
-- **Which job/notebook/pipeline materializes `BACoachingClientSummary`, and who owns it?** Its write
-  pattern (INSERT ... SELECT *, CTAS/drop-recreate, or column list) decides whether step 1 is required
-  and whether it needs changes. If it recreates the table from the logic view, step 1 can be dropped.
-- Does the wrapper `SELECT *` view need a re-create to expose the new columns on this warehouse? (Not
-  needed by the model, which reads the table.) Not included unless you ask.
-- Any other consumers of `_logic`/the table besides `vwIncentiveEligibleHours_logic` (the full
-  workspace dependency scan timed out in review).
-- Is DROP COLUMN available on this warehouse for rollback?
-
-## Impact and baseline
-Baselines are the B-queries in `verify.sql` (grain, contact-name count, pace-label count, total hours,
-lifecycle distribution). Keep outputs private; the repository is public.
+Clock columns are frozen at materialization time while the logic view recomputes them, so V0 gates the comparisons:
+if the table was materialized on an earlier UTC day, rerun the refresh before judging any difference.
 
 ## Acceptance criteria
-- Table and logic view row count and distinct coaching codes unchanged and equal to baseline.
-- `CustomerContactName` populated count unchanged; A3 = 0.
-- `HoursStatusLabel` populated count and `LifecycleStatus` distribution unchanged.
-- Four new columns exist in the table and logic view; A4 mismatches = 0 after refresh.
-- A5 checks all return 0; A7 returns PASS for all ten cases.
+- V0 = 0; no duplicate keys; row count and distinct keys of the table and logic view equal and equal to the pre-change baseline.
+- V2: all four counts 0 in every phase for the 52 existing columns. V3: 0 mismatches for table and view.
+- V4 totals (hours with full precision, populated contact names, populated pace labels) and distributions identical across phases.
+- After step 3: P1 shows 4 columns on each object; P2 all counts 0 over 56 columns; P3 and P4 all 0; V6 all PASS.
+- Baseline values are recorded privately by the coordinator; none are stored in this public repository.
 
-## Rollback
-`rollback.sql` restores the live definition (its length matches the captured live text exactly, apart from CREATE vs CREATE OR ALTER and the trailing semicolon; coordinator should diff it against live at preflight) and drops
-the four columns. Risks: derived data in the new columns is discarded; if the model was already
-refreshed with the new columns, remove them from the model first. See header of the file.
-
-## Approval
-Coordinator preflight and exact target, Sai's explicit write approval for each write, one deployment
-at a time, head-SHA-guarded merge after verified live behavior. No Fabric writes were made by the author.
+## Impact and approvals
+Consumers checked so far: `ba_reporting.vwIncentiveEligibleHours_logic` and the notebook's `IncentiveEligibleHours` batch (column-name references only).
+Still open: complete downstream dependency coverage (the workspace-wide scan timed out in review).
+Coordinator preflight and exact target, Sai's explicit approval for each Fabric write, one deployment at a time,
+head-SHA-guarded merge after verified live behavior. No Fabric writes were made by the author.

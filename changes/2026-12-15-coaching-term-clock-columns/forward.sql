@@ -1,15 +1,17 @@
--- forward.sql  (dependency order: 1 table columns, 2 logic view; 3 refresh is NOT in this script)
+-- forward.sql  (dependency order: 1 table columns, 2 logic view; the notebook steps are separate, see README)
 -- Target: DWH warehouse, schema ba_reporting. Run by the deployment coordinator only, after Sai approves.
+-- PRECONDITION: notebook step 1 (explicit column list) is already deployed, otherwise the positional
+-- INSERT in 'BA - Refresh Phase 1 Tables' breaks as soon as the table has 56 columns.
 
 -- 1) Add the four new columns to the materialized table the Direct Lake model reads.
---    Appended last, same order as the end of the logic view.
 ALTER TABLE ba_reporting.BACoachingClientSummary ADD MonthsLeftInTerm int NULL;
 ALTER TABLE ba_reporting.BACoachingClientSummary ADD TermClockStatus varchar(20) NULL;
 ALTER TABLE ba_reporting.BACoachingClientSummary ADD HoursUsageStatus varchar(20) NULL;
 ALTER TABLE ba_reporting.BACoachingClientSummary ADD EnrollmentState varchar(30) NULL;
+GO
 
--- 2) Replace the logic view (live definition + 4 appended columns). Same text as
---    sql/views/ba_reporting.vwBACoachingClientSummary_logic.sql.
+-- 2) Replace the logic view (live definition + 4 appended columns), alone in its batch.
+--    Same text as sql/views/ba_reporting.vwBACoachingClientSummary_logic.sql.
 CREATE OR ALTER VIEW ba_reporting.vwBACoachingClientSummary_logic AS
 WITH coaching_hours AS (
     SELECT
@@ -406,7 +408,6 @@ LEFT JOIN upsell_flags u
 LEFT JOIN dbo.DimCustomer dc
     ON a.Customer = dc.CustomerCode
        COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8;
+GO
 
--- 3) Populate the new table columns by running the EXISTING materialization/refresh job
---    (owner to be confirmed by Sai; not changed or run by this script). The wrapper view
---    ba_reporting.vwBACoachingClientSummary (SELECT * FROM the table) is intentionally untouched.
+-- Populate the new columns with notebook step 3 (README); the wrapper view is intentionally untouched.
