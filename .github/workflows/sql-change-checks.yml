@@ -1,0 +1,26 @@
+name: SQL change checks
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  change-contract:
+    name: change-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate isolated contract edge cases
+        run: python3 -m unittest discover -s tests -v
+      - name: Validate change folders
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: python3 tools/check_changes.py --base "$BASE_SHA"

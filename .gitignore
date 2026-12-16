@@ -1,0 +1,20 @@
+# Confidential deployment evidence and generated backups
+.local/
+**/before/
+**/runs/
+.env
+.env.*
+*.bak
+*.bacpac
+*.log
+*.jsonl
+*.csv
+*.tsv
+*.parquet
+*.xlsx
+
+# Local Python and editor artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
