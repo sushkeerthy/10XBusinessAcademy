@@ -2,6 +2,7 @@
 -- Target: DWH warehouse, schema ba_reporting. Run by the deployment coordinator only, after Sai approves.
 -- PRECONDITION: notebook step 1 (explicit column list) is already deployed, otherwise the positional
 -- INSERT in 'BA - Refresh Phase 1 Tables' breaks as soon as the table has 56 columns.
+-- Notebook step 3 populates the new table columns (README); the wrapper view is intentionally untouched.
 
 -- 1) Add the four new columns to the materialized table the Direct Lake model reads.
 ALTER TABLE ba_reporting.BACoachingClientSummary ADD MonthsLeftInTerm int NULL;
@@ -409,5 +410,3 @@ LEFT JOIN dbo.DimCustomer dc
     ON a.Customer = dc.CustomerCode
        COLLATE Latin1_General_100_CI_AS_KS_WS_SC_UTF8;
 GO
-
--- Populate the new columns with notebook step 3 (README); the wrapper view is intentionally untouched.

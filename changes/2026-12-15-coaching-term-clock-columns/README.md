@@ -45,6 +45,9 @@ only (`notebook/`); it does not change the notebook or pipeline, and nothing her
 Why step 1 must come first: after step 2 the table has 56 columns, and the existing positional 52-column INSERT
 would fail on every scheduled run.
 
+Run `forward.sql` and `rollback.sql` only when no run of `DWH - Load BA Phase 1 Tables` is in progress or scheduled
+to start before `apply_change` finishes.
+
 ## Rollback order
 1. Notebook back to the **step 1** form (explicit 52 columns) so the loader works with either schema.
 2. `rollback.sql`: restore the live logic view, `GO`, drop the 4 columns. (Remove the fields from the model first if it was already refreshed.)
@@ -65,16 +68,24 @@ would fail on every scheduled run.
 ## Verification (what runs when)
 | File | When | Contents |
 | --- | --- | --- |
-| `verify.sql` | before forward, after forward, around rollback, and again after step 3 | Schema-independent: as-of gate (V0), grain and duplicate keys (V1), served table vs logic view on the 52 existing columns in both directions and key sets (V2), per-key contact-name fallback against the source rule (V3), precision-preserving totals and distributions (V4), synthetic boundary cases (V6). Must give the same passing results in every phase. |
+| `verify.sql` | before forward, after forward, around rollback, and again after step 3 | Schema-independent: as-of gate (V0), grain and duplicate keys (V1), served table vs logic view on the 52 existing columns in both directions and key sets (V2), per-key contact-name fallback against the source rule (V3), precision-preserving totals and distributions (V4), dependent views still execute (V5), synthetic boundary cases (V6). |
 | `verify_post_refresh.sql` | once, after step 3 and a successful refresh | New columns exist, served table vs logic view on all 56 columns both directions, NULL rules, no early `Term ended`, mapping review (P1-P5). |
 
+Every check is its own `GO` batch, because `apply_change` records only the first result set of each batch.
+For manual runs, execute one batch at a time; the read-only query tool sends a single batch and does not split on `GO`.
+
 Clock columns are frozen at materialization time while the logic view recomputes them, so V0 gates the comparisons:
-if the table was materialized on an earlier UTC day, rerun the refresh before judging any difference.
+if the table was materialized on an earlier UTC day, rerun the refresh before judging any difference. V0 is a proxy
+(it compares the day-based `ExpectedHoursAtThisPoint`): a non-zero V0 right after a same-day refresh points to a
+regression or a source reload, not staleness. V0-V3 compare the stored table with sources read at query time, so if
+`DimBusinessAcademyCoaching`, `DimCustomer` or the call log reloaded after the refresh, refresh again before judging.
 
 ## Acceptance criteria
-- V0 = 0; no duplicate keys; row count and distinct keys of the table and logic view equal and equal to the pre-change baseline.
-- V2: all four counts 0 in every phase for the 52 existing columns. V3: 0 mismatches for table and view.
-- V4 totals (hours with full precision, populated contact names, populated pace labels) and distributions identical across phases.
+- V0 = 0; no duplicate keys; row count and distinct keys equal between the table and the logic view.
+- V2: all four counts 0 in every phase for the 52 existing columns. V3: 0 mismatches for table and view. V5: both queries run.
+- V4 totals (hours with full precision, populated contact names, populated pace labels) and distributions identical
+  before and after each script within one `apply_change` run. Across refreshes they can move with new source data or
+  a new as-of date; explain any change, with V2 and V3 = 0 as the pass condition.
 - After step 3: P1 shows 4 columns on each object; P2 all counts 0 over 56 columns; P3 and P4 all 0; V6 all PASS.
 - Baseline values are recorded privately by the coordinator; none are stored in this public repository.
 
