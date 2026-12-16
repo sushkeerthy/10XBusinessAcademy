@@ -19,8 +19,8 @@ workspace/database, including PRs whose objects overlap indirectly.
 
 ## Authoring a PR
 
-1. Branch from current `main`; use `sql/<type>/<schema>.<object>.sql` for new definitions.
-   Keep existing object paths unchanged during the current adoption period.
+1. Branch from current `main`; canonical definitions live in `sql/<type>/<schema>.<object>.sql`.
+   Root-level SQL files are non-authoritative legacy copies; do not edit them (see README).
 2. Update the canonical definition, not another version-suffixed copy. For removals,
    explicitly describe the affected consumers and destructive consequences.
 3. Supply business intent, affected objects, the proposed target, and acceptance cases
@@ -36,13 +36,16 @@ workspace/database, including PRs whose objects overlap indirectly.
 
 1. **Pin and review.** Record the PR number, base commit, exact head SHA, change folder,
    and intended object list. Finish independent review and author clarification before
-   proposing a write. Any new commit invalidates the earlier review and deployment proof.
+   proposing a write. Any new commit invalidates the earlier review and deployment proof,
+   except an update from `main` handled as described in gate 6.
 2. **Preflight.** Resolve signed-in identity, exact workspace/item/database, environment,
    ownership, and writability with the FabricDev preflight skill. Never infer the target
    from the PR title. Do not modify another team's Fabric items.
 3. **Drift, impact, and baseline.** Compare live definitions with the repository baseline;
    explain differences before applying. Capture backups, same-database dependents, Fabric
    item references, grain/count/KPI baselines, and explicit verification expectations.
+   For a materialized table, find its writers (loaders) as well as its readers, and plan
+   any loader edits with their owner as described in `changes/README.md`.
    Use `COLLATE` for cross-database text joins. Test in an existing dev/test target first
    where available; otherwise document and approve the production-only exception.
 4. **Prepare and approve.** Complete rollback and verification. Run the local FabricDev
@@ -50,14 +53,22 @@ workspace/database, including PRs whose objects overlap indirectly.
    each write remains subject to its confirmation hook. Do not deploy untrusted PR SQL
    merely because GitHub Actions passed.
 5. **Apply and verify.** Use the SQL-change skill and `apply_change` for one logical
-   change. Verify the new definitions, acceptance cases, preserved grain/KPIs, and affected
-   consumers. Before/after query output must be assessed against expectations, not just
-   collected. Do not assume every DDL/data operation is reversible or transactional.
+   change, with each `verify.sql` check in its own `GO` batch. Apply loader edits in the
+   folder's stated order, one confirmed write at a time, and run post-refresh checks after
+   the refresh. Verify the new definitions, acceptance cases, preserved grain/KPIs, and
+   affected consumers. Before/after query output must be assessed against expectations, not
+   just collected. Do not assume every DDL/data operation is reversible or transactional.
 6. **Receipt and merge.** Recheck the PR head SHA and current base immediately before
    merging. If `main` advanced, reassess dependencies and integration before merging.
+   To update the branch from `main`, use a merge commit, not a rebase, so the deployed head
+   stays in history. If `git diff <deployed-head> <new-head>` changes none of this PR's
+   change folder or canonical files, rerun the read-only checks and merge the new head with a
+   receipt addendum naming the deployed head, the new head, and that re-verification.
+   Otherwise reassess and redeploy as needed.
    Confirm the approved definitions are still live and no conflicting deployment occurred.
-   Post a sanitized receipt and merge using a head-SHA guard, for example:
-   `gh pr merge <number> --squash --match-head-commit <verified-head-sha>`.
+   Post a sanitized receipt and merge using a merge commit and a head-SHA guard, so the
+   deployed head stays in `main`'s history:
+   `gh pr merge <number> --merge --match-head-commit <verified-head-sha>`.
    Record the resulting merge commit in the private deployment record.
 
 A receipt identifies the PR, deployed head SHA, target/environment, deployment time,
